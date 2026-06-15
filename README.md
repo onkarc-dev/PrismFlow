@@ -8,6 +8,8 @@ PRISMFlow is a research-oriented quantitative trading platform designed for stra
 
 PRISMFlow combines a modern web application with a high-performance C++ trading engine to provide an end-to-end workflow for quantitative strategy research and execution simulation.
 
+Video Presentation and Demo Link :- https://screenrec.com/share/2sVkGIbjJf
+
 The platform is intended exclusively for:
 
 * Quantitative strategy research
