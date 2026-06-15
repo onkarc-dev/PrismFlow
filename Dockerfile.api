@@ -1,0 +1,61 @@
+# PRISMFlow API Dockerfile
+# Multi-stage build: C++ engine + Python API
+
+# ─── Stage 1: Build C++ engine ───────────────────────────────────────────────
+FROM ubuntu:22.04 AS cpp_builder
+
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && apt-get install -y \
+    build-essential cmake libssl-dev \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /build
+COPY CMakeLists.txt .
+COPY cpp_engine/ ./cpp_engine/
+
+RUN cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
+    && cmake --build build --target prism_backtest -- -j$(nproc)
+
+# ─── Stage 2: Python API ─────────────────────────────────────────────────────
+FROM python:3.12-slim
+
+# System deps
+RUN apt-get update && apt-get install -y \
+    libgomp1 \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+
+# Copy Python deps first (layer caching)
+COPY apps/api/requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt \
+    && pip install --no-cache-dir psycopg2-binary rq redis python-dotenv
+
+# Copy C++ binary from builder
+COPY --from=cpp_builder /build/build/prism_backtest /app/build/prism_backtest
+RUN chmod +x /app/build/prism_backtest
+
+# Copy source
+COPY apps/api/ ./apps/api/
+COPY data/ ./data/
+COPY configs/ ./configs/
+COPY outputs/ ./outputs/
+
+# Create outputs dir
+RUN mkdir -p /app/outputs
+
+# Environment
+ENV OUTPUTS_ROOT=/app/outputs \
+    ENGINE_BINARY_PATH=/app/build/prism_backtest \
+    PYTHONPATH=/app/apps/api \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1
+
+WORKDIR /app/apps/api
+EXPOSE 8000
+
+# Health check
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+    CMD python3 -c "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')" || exit 1
+
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]

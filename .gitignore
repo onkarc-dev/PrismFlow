@@ -1,0 +1,49 @@
+# Python
+venv/
+.venv/
+apps/api/venv/
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+
+# Node / Next.js
+node_modules/
+apps/web/node_modules/
+.next/
+apps/web/.next/
+*.tsbuildinfo
+
+# C++ / CMake
+build/
+cmake-build-*/
+*.exe
+*.obj
+*.pdb
+*.ilk
+*.lib
+*.dll
+
+# Outputs / Runtime
+outputs/
+runtime/
+logs/
+
+# Databases
+*.db
+*.sqlite
+*.sqlite3
+
+# Cached market data
+data/binance/
+
+# Environment
+.env
+.env.local
+.env.production
+
+# IDE / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

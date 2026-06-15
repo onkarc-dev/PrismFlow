@@ -1,0 +1,130 @@
+# PRISMFlow — One-command local stack
+# Usage: docker compose up
+# Full stack: docker compose --profile production up
+
+version: "3.9"
+
+services:
+  # ─── PostgreSQL database ────────────────────────────────────────────────────
+  postgres:
+    image: postgres:16-alpine
+    container_name: prismflow_postgres
+    environment:
+      POSTGRES_DB: prismflow
+      POSTGRES_USER: prism
+      POSTGRES_PASSWORD: prism_local_dev
+    ports:
+      - "5432:5432"
+    volumes:
+      - prismflow_pg:/var/lib/postgresql/data
+      - ./apps/api/schema.sql:/docker-entrypoint-initdb.d/01_schema.sql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U prism -d prismflow"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ─── Redis (for background job queue) ──────────────────────────────────────
+  redis:
+    image: redis:7-alpine
+    container_name: prismflow_redis
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  # ─── Python API ─────────────────────────────────────────────────────────────
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile.api
+    container_name: prismflow_api
+    ports:
+      - "8000:8000"
+    environment:
+      DATABASE_URL: postgresql://prism:prism_local_dev@postgres:5432/prismflow
+      REDIS_URL: redis://redis:6379/0
+      PRISMFLOW_SECRET_KEY: ${PRISMFLOW_SECRET_KEY:-change-me-in-production}
+      OUTPUTS_ROOT: /app/outputs
+      CORS_ORIGINS: http://localhost:3000,http://127.0.0.1:3000
+    volumes:
+      - prismflow_outputs:/app/outputs
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "python3 -c \"import urllib.request; urllib.request.urlopen('http://localhost:8000/health')\""]
+      interval: 30s
+      timeout: 10s
+      start_period: 15s
+      retries: 3
+    restart: unless-stopped
+
+  # ─── Next.js Frontend ────────────────────────────────────────────────────────
+  web:
+    build:
+      context: .
+      dockerfile: Dockerfile.web
+      args:
+        NEXT_PUBLIC_API_BASE: http://localhost:8000
+    container_name: prismflow_web
+    ports:
+      - "3000:3000"
+    depends_on:
+      - api
+    restart: unless-stopped
+
+  # ─── RQ Worker (background job processor) ──────────────────────────────────
+  worker:
+    build:
+      context: .
+      dockerfile: Dockerfile.api
+    container_name: prismflow_worker
+    command: ["rq", "worker", "--url", "redis://redis:6379/0", "prismflow"]
+    environment:
+      DATABASE_URL: postgresql://prism:prism_local_dev@postgres:5432/prismflow
+      REDIS_URL: redis://redis:6379/0
+      PRISMFLOW_SECRET_KEY: ${PRISMFLOW_SECRET_KEY:-change-me-in-production}
+      OUTPUTS_ROOT: /app/outputs
+    volumes:
+      - prismflow_outputs:/app/outputs
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # ─── Prometheus (optional — profile: production) ───────────────────────────
+  prometheus:
+    image: prom/prometheus:latest
+    container_name: prismflow_prometheus
+    profiles: ["production"]
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml
+    ports:
+      - "9090:9090"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+  # ─── Grafana (optional — profile: production) ──────────────────────────────
+  grafana:
+    image: grafana/grafana:latest
+    container_name: prismflow_grafana
+    profiles: ["production"]
+    ports:
+      - "3001:3000"
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: admin
+    depends_on:
+      - prometheus
+
+volumes:
+  prismflow_pg:
+  prismflow_outputs:
